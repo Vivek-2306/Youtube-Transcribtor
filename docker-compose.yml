@@ -1,0 +1,53 @@
+x-app: &app
+  image: youtube-transcriptor
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    DATABASE_URL: postgresql+psycopg://transcriptor:${POSTGRES_PASSWORD:-transcriptor}@db:5432/transcriptor
+    QUEUE_BACKEND: dramatiq
+    REDIS_URL: redis://redis:6379/0
+  restart: unless-stopped
+
+services:
+  api:
+    build: .
+    <<: *app
+    ports:
+      - "127.0.0.1:8765:8000"
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 5s
+      retries: 20
+
+  worker:
+    <<: *app
+    command: ["dramatiq", "app.worker", "--processes", "1", "--threads", "2"]
+    depends_on:
+      api: { condition: service_healthy } # the API applies database migrations
+
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: transcriptor
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-transcriptor}
+      POSTGRES_DB: transcriptor
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U transcriptor"]
+      interval: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      retries: 20
+
+volumes:
+  pgdata:

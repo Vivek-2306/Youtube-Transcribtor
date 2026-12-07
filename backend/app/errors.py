@@ -1,0 +1,25 @@
+MESSAGES = {
+    "invalid_url": "That does not look like a YouTube video link.",
+    "video_unavailable": "This video is private, removed or does not exist.",
+    "age_restricted": "This video is age-restricted, so its captions cannot be read.",
+    "no_captions": "This video has no captions. You can paste a transcript instead.",
+    "youtube_blocked": "YouTube is blocking transcript requests from this machine. "
+    "Try again later or paste the transcript.",
+    "transcript_failed": "The transcript could not be fetched. Try again or paste the transcript.",
+    "video_too_long": "This video is longer than the supported maximum.",
+    "empty_transcript": "The transcript is empty.",
+    "llm_not_configured": "No LLM API key is set. Add ANTHROPIC_API_KEY to .env "
+    "(or set LLM_PROVIDER=demo) and restart the backend.",
+    "llm_auth": "The LLM provider rejected the API key.",
+    "llm_failed": "The AI service failed after several attempts. Please retry.",
+    "interrupted": "The server restarted while this job was running. Please retry.",
+    "queue_unavailable": "The job queue is not reachable. Check that Redis is running.",
+    "internal": "Something went wrong while generating notes. Please retry.",
+}
+
+
+class AppError(Exception):
+    def __init__(self, code: str, message: str | None = None):
+        self.code = code
+        self.message = message or MESSAGES.get(code, MESSAGES["internal"])
+        super().__init__(self.message)

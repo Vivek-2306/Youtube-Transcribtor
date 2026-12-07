@@ -1,0 +1,44 @@
+from pydantic import BaseModel
+
+
+class DraftSection(BaseModel):
+    heading: str
+    start_sec: int
+    end_sec: int
+    points: list[str]
+
+
+class DraftSections(BaseModel):
+    sections: list[DraftSection]
+
+
+class Verdict(BaseModel):
+    id: int
+    supported: bool
+    rewrite: str | None
+
+
+class Verification(BaseModel):
+    verdicts: list[Verdict]
+
+
+class Overview(BaseModel):
+    title: str
+    summary: str
+    key_takeaways: list[str]
+
+
+class SectionExtra(BaseModel):
+    index: int
+    extra_points: list[str]
+    simple_example: str
+    practical_example: str
+    diagram_mermaid: str | None
+
+
+class Enrichment(BaseModel):
+    items: list[SectionExtra]
+
+
+class DiagramFix(BaseModel):
+    diagram_mermaid: str | None
