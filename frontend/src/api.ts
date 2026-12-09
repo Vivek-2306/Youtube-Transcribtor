@@ -7,6 +7,9 @@ export interface Section {
     extra_points: string[]
     simple_example: string
     practical_example: string
+    code_snippet: string | null
+    code_language: string
+    math_example: string | null
     diagram_mermaid: string | null
   }
 }
@@ -22,9 +25,12 @@ export interface Notes {
   summary: string
   sections: Section[]
   key_takeaways: string[]
+  edited: boolean
   model: string
   usage: { input_tokens: number; output_tokens: number }
 }
+
+export type NotesEdit = Pick<Notes, 'title' | 'summary' | 'sections' | 'key_takeaways'>
 
 export interface Job {
   status: 'queued' | 'running' | 'done' | 'failed'
@@ -107,6 +113,12 @@ export const api = {
       body: JSON.stringify({ url }),
     }),
   batch: (id: string) => request<Batch>(`/api/batches/${id}`),
+  edit: (id: string, body: NotesEdit) =>
+    request<Notes>(`/api/notes/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
   retry: (id: string) => request<{ job_id: string }>(`/api/jobs/${id}/retry`, { method: 'POST' }),
   list: (q = '', offset = 0, limit = 20) =>
     request<NotesPage>(`/api/notes?${new URLSearchParams({ q, offset: String(offset), limit: String(limit) })}`),

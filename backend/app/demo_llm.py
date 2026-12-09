@@ -45,6 +45,11 @@ class DemoLLM:
                         extra_points=["Demo extra point."],
                         simple_example="Demo simple example.",
                         practical_example="Demo practical example.",
+                        code_language="python" if i == 1 else "",
+                        code_snippet="def greet(name):\n    return f'Hello, {name}'" if i == 1 else None,
+                        math_example="Solve 2x + 3 = 11\n2x = 11 - 3 = 8\nx = 8 / 2\nAnswer: x = 4"
+                        if i == 2
+                        else None,
                         diagram_mermaid="flowchart LR\n  A[Video] --> B[Transcript] --> C[Notes]"
                         if i == 0
                         else None,

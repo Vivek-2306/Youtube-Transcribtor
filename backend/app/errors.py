@@ -7,6 +7,9 @@ MESSAGES = {
     "Try again later or paste the transcript.",
     "transcript_failed": "The transcript could not be fetched. Try again or paste the transcript.",
     "video_too_long": "This video is longer than the supported maximum.",
+    "transcription_unavailable": "Audio transcription is not installed. "
+    "Run: pip install -r requirements-audio.txt",
+    "transcription_failed": "The audio could not be transcribed.",
     "empty_transcript": "The transcript is empty.",
     "invalid_playlist": "That does not look like a YouTube playlist link.",
     "playlist_mix": "YouTube Mixes are endless and personal, so they cannot be used. "

@@ -36,6 +36,7 @@ export function isPlaylistUrl(link: string): boolean {
 export const STAGES = [
   ['queued', 'Waiting to start'],
   ['transcript', 'Fetching transcript'],
+  ['transcribing', 'Transcribing the audio (slow)'],
   ['writing', 'Writing notes'],
   ['verifying', 'Checking notes against the video'],
   ['enriching', 'Adding examples and summary'],

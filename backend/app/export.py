@@ -21,6 +21,43 @@ VISUAL_NOTICE = "Content shown only on screen (slides, code) is not included."
 EXAMPLES = (("simple_example", "Simple"), ("practical_example", "Practical"))
 
 
+EMPTY_AI = {
+    "extra_points": [],
+    "simple_example": "",
+    "practical_example": "",
+    "code_snippet": None,
+    "code_language": "",
+    "math_example": None,
+    "diagram_mermaid": None,
+}
+
+
+def ai_of(section: dict) -> dict:
+    """The AI block with every key present, so notes made before snippets existed still export."""
+    ai = {**EMPTY_AI, **section.get("ai", {})}
+    ai["code_language"] = re.sub(r"[^a-z0-9+#.-]", "", str(ai["code_language"] or "").lower())[:20]
+    return ai
+
+
+def _snippets(ai: dict) -> list[tuple[str, str, str]]:
+    """(label, text, fence language) for the code and maths examples that are present."""
+    language = ai["code_language"]
+    found = []
+    if ai["code_snippet"]:
+        label = f"Code example ({language})" if language else "Code example"
+        found.append((label, ai["code_snippet"], language))
+    if ai["math_example"]:
+        found.append(("Math example", ai["math_example"], "text"))
+    return found
+
+
+def _fence(code: str, language: str = "") -> list[str]:
+    """A fenced block whose fence is longer than any run of backticks inside, so code cannot close it."""
+    longest = max((len(run) for run in re.findall(r"`+", code)), default=0)
+    fence = "`" * max(3, longest + 1)
+    return [f"{fence}{language}", code, fence]
+
+
 def clock(seconds: int) -> str:
     hours, rest = divmod(int(seconds), 3600)
     minutes, secs = divmod(rest, 60)
@@ -61,13 +98,15 @@ def to_markdown(notes: dict, meta: dict) -> str:
             start = section["start_sec"]
             out += [f"[▶ {clock(start)}]({video_link(meta, start)})", ""]
         out += [f"- {_md(p)}" for p in section["points"]]
-        ai = section["ai"]
+        ai = ai_of(section)
         if any(ai.values()):
             out += ["", "### AI explanation", ""]
             out += [f"- {_md(p)}" for p in ai["extra_points"]]
             for key, name in EXAMPLES:
                 if ai[key]:
                     out += ["", f"**{name} example:** {_md(ai[key])}"]
+            for label, text, language in _snippets(ai):
+                out += ["", f"**{_md(label)}:**", "", *_fence(text, language)]
             if ai["diagram_mermaid"]:
                 out += ["", "```mermaid", ai["diagram_mermaid"], "```"]
     out += ["", "## Key takeaways", ""] + [f"- {_md(t)}" for t in notes["key_takeaways"]]
@@ -166,7 +205,7 @@ def to_docx(notes: dict, meta: dict) -> bytes:
                 _hyperlink(document.add_paragraph(), video_link(meta, start), f"▶ {clock(start)}")
             for point in section["points"]:
                 document.add_paragraph(_safe(point), style="List Bullet")
-            ai = section["ai"]
+            ai = ai_of(section)
             if not any(ai.values()):
                 continue
             label = document.add_heading("AI explanation", 2)
@@ -178,6 +217,11 @@ def to_docx(notes: dict, meta: dict) -> bytes:
                     paragraph = document.add_paragraph()
                     paragraph.add_run(f"{name} example: ").bold = True
                     paragraph.add_run(_safe(ai[key]))
+            for label, text, _ in _snippets(ai):
+                document.add_paragraph().add_run(f"{_safe(label)}:").bold = True
+                run = document.add_paragraph().add_run(_safe(text))
+                run.font.name = "Consolas"
+                run.font.size = Pt(9)
             if ai["diagram_mermaid"]:
                 _add_diagram(document, renderer, ai["diagram_mermaid"])
 
@@ -222,13 +266,15 @@ def to_html(notes: dict, meta: dict, renderer: DiagramRenderer | None) -> str:
             start = section["start_sec"]
             out.append(f"<a href='{esc(video_link(meta, start))}'>▶ {clock(start)}</a>")
         out.append(_bullets(section["points"]))
-        ai = section["ai"]
+        ai = ai_of(section)
         if not any(ai.values()):
             continue
         out.append("<div class='ai'><h3>AI explanation</h3>" + _bullets(ai["extra_points"]))
         for key, name in EXAMPLES:
             if ai[key]:
                 out.append(f"<p><b>{name} example:</b> {esc(ai[key])}</p>")
+        for label, text, _ in _snippets(ai):
+            out.append(f"<p><b>{esc(label)}:</b></p><pre>{esc(text)}</pre>")
         code = ai["diagram_mermaid"]
         if code:
             figure = f"<pre>{esc(code)}</pre>"

@@ -29,6 +29,13 @@ Request flow: `main.py` creates a `Job` -> `queue.py` (thread pool, or Dramatiq 
   row holds one job per video, and rate-limited videos are skipped, not failed.
 - Bump `PROMPT_VERSION` when prompts change; it is part of the cache key. Pasted-transcript
   notes are never served from cache.
+- The AI block per section is `extra_points`, two examples, `code_snippet` + `code_language`,
+  `math_example` and `diagram_mermaid`. Notes saved before a key existed lack it, so read it through
+  `export.ai_of()`. Code fences in Markdown must be longer than any backtick run in the code.
+- Users can edit notes (`PUT /api/notes/{id}`, `notes_edit.py`); edited text is validated and escaped like
+  generated text, and the notes get `edited: true`.
+- `AUDIO_FALLBACK` (`audio.py`) transcribes with faster-whisper when captions fail; the transcript has
+  `source="audio"` and counts as auto-generated.
 - Source points and AI additions come from separate prompts and stay in separate fields.
 - Transcript and model text are untrusted: escape them in every export, keep Mermaid in strict
   mode, and keep the renderer's network blocked.
