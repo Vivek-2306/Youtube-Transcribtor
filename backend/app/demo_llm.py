@@ -52,6 +52,14 @@ class DemoLLM:
                     for i in indexes
                 ]
             )
+        if schema is s.Answer:
+            lines = [int(t) for t, _ in LINE.findall(user)]
+            return s.Answer(
+                covered=True,
+                from_video="Demo mode: answers are placeholders, not written by AI.",
+                ai_context="",
+                citations=lines[:1],
+            )
         if schema is s.DiagramFix:
             return s.DiagramFix(diagram_mermaid=None)
         raise ValueError(f"Unknown schema {schema}")

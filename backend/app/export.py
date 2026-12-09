@@ -74,6 +74,15 @@ def to_markdown(notes: dict, meta: dict) -> str:
     return "\n".join(out) + "\n"
 
 
+def batch_markdown(title: str, parts: list[tuple[dict, dict]]) -> str:
+    """One document holding every notes in a batch, with a contents list on top."""
+    out = [f"# {_md(title or 'Playlist notes')}", "", "Contents:", ""]
+    out += [f"{i}. {_md(notes['title'])}" for i, (notes, _) in enumerate(parts, 1)]
+    for notes, meta in parts:
+        out += ["", "---", "", to_markdown(notes, meta)]
+    return "\n".join(out) + "\n"
+
+
 # --- Word -------------------------------------------------------------------
 
 

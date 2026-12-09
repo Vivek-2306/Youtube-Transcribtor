@@ -48,6 +48,10 @@ Command line only: `cd backend; .venv\Scripts\python -m app.cli <url> -o notes.m
 | GET | `/api/notes?q=&limit=&offset=` | One page of notes, `{total, items}`; `q` matches title or channel |
 | GET / DELETE | `/api/notes/{id}` | Read or delete notes |
 | GET | `/api/notes/{id}/export?format=md\|docx\|pdf` | Download |
+| POST | `/api/notes/{id}/ask` | `{question, history?}`, answers from the transcript: `{covered, from_video, ai_context, citations}` |
+| POST | `/api/playlists` | `{url}`, queues notes for each video, returns `batch_id` |
+| GET | `/api/batches/{id}` | Per-video status of a playlist run |
+| GET | `/api/batches/{id}/export?format=md` | All finished notes of a playlist as one Markdown file |
 | GET | `/api/health` | Model and whether a key is set |
 
 ## Differences from the technical design
@@ -56,7 +60,7 @@ Command line only: `cd backend; .venv\Scripts\python -m app.cli <url> -o notes.m
   Chromium used for PDFs, not mermaid-cli. Two fewer system installs.
 - SQLite and an in-process queue are the local default; PostgreSQL and Dramatiq run in Docker.
 - Topic outlining and note writing are one call per 10-minute chunk.
-- Added: pasted transcripts, non-English captions (notes are in English), recent notes,
+- Added: questions about a video, playlists (via `yt-dlp`, listing only, up to `MAX_PLAYLIST_VIDEOS`), pasted transcripts, non-English captions (notes are in English), recent notes,
   regenerate, delete, demo mode.
 
 ## Limits

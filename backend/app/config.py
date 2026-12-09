@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
 
     max_video_seconds: int = 3 * 60 * 60
+    max_playlist_videos: int = 25
     rate_limit_per_hour: int = 20
     mermaid_js: str = ""
 

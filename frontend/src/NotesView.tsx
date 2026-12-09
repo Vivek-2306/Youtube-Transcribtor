@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { Notes, Section } from './api'
+import ChatPanel from './ChatPanel'
 import Diagram from './Diagram'
 import { useYouTubePlayer } from './Player'
 import { activeSection, clock, watchUrl } from './util'
@@ -123,6 +124,13 @@ export default function NotesView({ notes, onRegenerate }: { notes: Notes; onReg
       )
     : -1
 
+  // Plays in the page when the player is ready. On narrow screens the player is at the top, so scroll to it.
+  function playAt(seconds: number): boolean {
+    if (!player.seek(seconds)) return false
+    if (!window.matchMedia('(min-width: 1024px)').matches) window.scrollTo({ top: 0, behavior: 'smooth' })
+    return true
+  }
+
   async function download(format: string) {
     setDownloading(format)
     setError('')
@@ -198,12 +206,7 @@ export default function NotesView({ notes, onRegenerate }: { notes: Notes; onReg
                   target="_blank"
                   rel="noreferrer"
                   onClick={(e) => {
-                    // Plays in the page when the player is ready; otherwise the link opens YouTube.
-                    if (player.seek(section.start_sec)) {
-                      e.preventDefault()
-                      // On wide screens the player is pinned in view; on narrow ones it is at the top.
-                      if (!window.matchMedia('(min-width: 1024px)').matches) window.scrollTo({ top: 0, behavior: 'smooth' })
-                    }
+                    if (playAt(section.start_sec)) e.preventDefault()
                   }}
                 >
                   ▶ {clock(section.start_sec)}
@@ -219,6 +222,13 @@ export default function NotesView({ notes, onRegenerate }: { notes: Notes; onReg
           <h3 className="text-lg font-semibold">Key takeaways</h3>
           <Bullets items={notes.key_takeaways} />
         </section>
+
+        <ChatPanel
+          notesId={notes.id}
+          youtubeId={notes.youtube_id}
+          hasTimestamps={notes.has_timestamps}
+          onSeek={playAt}
+        />
 
         <p className="text-center text-xs text-slate-500">
           {notes.model} · {notes.usage.input_tokens.toLocaleString()} input /{' '}

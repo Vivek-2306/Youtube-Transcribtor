@@ -3,7 +3,7 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from app import youtube
+from app import playlist, ratelimit, youtube
 from app.errors import AppError
 from app.main import app
 
@@ -135,3 +135,125 @@ def test_exports(client, notes_id, fmt, magic):
 
 def test_foreign_host_header_is_refused(client):
     assert client.get("/api/health", headers={"host": "evil.example"}).status_code == 400
+
+
+def test_ask_answers_from_the_stored_transcript(client, notes_id):
+    body = {"question": "What is point 5?", "history": [{"question": "Hi", "answer": "Hello"}]}
+    response = client.post(f"/api/notes/{notes_id}/ask", json=body)
+    assert response.status_code == 200, response.text
+    answer = response.json()
+    assert answer["covered"] and answer["from_video"]
+    assert all(isinstance(t, int) for t in answer["citations"])
+
+
+def test_ask_works_for_notes_without_a_linked_transcript(client, notes_id):
+    from app.db import Notes, session_scope
+
+    with session_scope() as db:
+        db.get(Notes, notes_id).transcript_id = None  # like notes made before the link existed
+    assert client.post(f"/api/notes/{notes_id}/ask", json={"question": "Why?"}).status_code == 200
+
+
+def test_ask_rejects_bad_requests(client, notes_id):
+    assert client.post("/api/notes/nope/ask", json={"question": "Why?"}).status_code == 404
+    assert client.post(f"/api/notes/{notes_id}/ask", json={"question": ""}).status_code == 422
+    assert client.post(f"/api/notes/{notes_id}/ask", json={"question": "x" * 501}).status_code == 422
+    too_many = [{"question": "q", "answer": "a"}] * 7
+    assert (
+        client.post(
+            f"/api/notes/{notes_id}/ask", json={"question": "q", "history": too_many}
+        ).status_code
+        == 422
+    )
+
+
+def test_ask_counts_against_the_rate_limit(client, notes_id):
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ratelimit, "allow", lambda ip: False)
+        assert client.post(f"/api/notes/{notes_id}/ask", json={"question": "Why?"}).status_code == 429
+
+
+def fake_playlist(patch, ids, title="Course <b>1</b>"):
+    videos = [{"id": i, "title": f"Video {i}"} for i in ids]
+    patch.setattr(playlist, "resolve", lambda pid: playlist.Playlist(title, videos, False))
+    patch.setattr(youtube, "fetch_metadata", lambda i: {"title": f"Video {i}", "channel": "Tester"})
+
+    def fetch(video_id):
+        segments = [
+            {"start": float(t * 5), "duration": 5.0, "text": f"{video_id} line {t}"} for t in range(12)
+        ]
+        return youtube.FetchedTranscript(segments, "en", False)
+
+    patch.setattr(youtube, "fetch_transcript", fetch)
+
+
+def wait_for_batch(client, batch_id):
+    for _ in range(600):
+        batch = client.get(f"/api/batches/{batch_id}").json()
+        if batch["finished"]:
+            break
+        time.sleep(0.1)
+    return batch
+
+
+PLAYLIST_URL = "https://www.youtube.com/playlist?list=PLFgquLnL59alCl_2TQvOiD5Vgm1hCaGSI"
+
+
+def test_playlist_batch_runs_every_video_and_exports_one_file(client):
+    ids = ["eeeeeeeeeee", "fffffffffff", "ggggggggggg"]
+    with pytest.MonkeyPatch.context() as patch:
+        fake_playlist(patch, ids)
+        response = client.post("/api/playlists", json={"url": PLAYLIST_URL})
+        assert response.status_code == 202, response.text
+        batch = wait_for_batch(client, response.json()["batch_id"])
+    assert [i["status"] for i in batch["items"]] == ["done"] * 3
+    assert [i["youtube_id"] for i in batch["items"]] == ids
+    assert all(i["notes_id"] for i in batch["items"])
+
+    export = client.get(f"/api/batches/{batch['id']}/export")
+    assert export.status_code == 200
+    assert export.headers["content-disposition"].endswith('.md"')
+    text = export.text
+    assert text.count("\n---\n") == 3 and "<b>" not in text  # playlist title is escaped
+    assert text.startswith("# Course &lt;b>1&lt;/b>")
+
+    # The same playlist again is served from the notes already made: no new generation requests.
+    with pytest.MonkeyPatch.context() as patch:
+        fake_playlist(patch, ids)
+        patch.setattr(ratelimit, "allow", lambda ip: pytest.fail("cached videos must not use the limit"))
+        again = client.post("/api/playlists", json={"url": PLAYLIST_URL}).json()["batch_id"]
+    assert [i["status"] for i in client.get(f"/api/batches/{again}").json()["items"]] == ["done"] * 3
+
+
+def test_playlist_stops_queueing_when_the_hourly_limit_is_reached(client):
+    allowed = iter([True, False, False])
+    with pytest.MonkeyPatch.context() as patch:
+        fake_playlist(patch, ["hhhhhhhhhhh", "iiiiiiiiiii", "jjjjjjjjjjj"])
+        patch.setattr(ratelimit, "allow", lambda ip: next(allowed))
+        batch_id = client.post("/api/playlists", json={"url": PLAYLIST_URL}).json()["batch_id"]
+        batch = wait_for_batch(client, batch_id)
+    assert [i["status"] for i in batch["items"]] == ["done", "skipped", "skipped"]
+    assert "limit" in batch["items"][1]["error"] and batch["items"][1]["job_id"] is None
+    assert client.get(f"/api/batches/{batch_id}/export").status_code == 200
+
+
+def test_playlist_errors(client):
+    for url, code in [
+        ("https://example.com", "invalid_playlist"),
+        (PLAYLIST_URL.replace("PLF", "RDF"), "playlist_mix"),
+    ]:
+        response = client.post("/api/playlists", json={"url": url})
+        assert (response.status_code, response.json()["code"]) == (400, code)
+    assert client.get("/api/batches/nope").status_code == 404
+    assert client.get("/api/batches/nope/export").status_code == 404
+
+
+def test_batch_export_with_nothing_ready_is_refused(client):
+    from app.db import Batch, session_scope
+
+    with session_scope() as db:
+        batch = Batch(playlist_id="x" * 12, title="Empty", items=[], truncated=False)
+        db.add(batch)
+        db.flush()
+        batch_id = batch.id
+    assert client.get(f"/api/batches/{batch_id}/export").status_code == 409
