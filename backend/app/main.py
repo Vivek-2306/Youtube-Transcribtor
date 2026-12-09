@@ -9,12 +9,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select, update
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from . import export, ratelimit, youtube
+from . import export, playlist, ratelimit, youtube
 from .config import ROOT_DIR, get_settings
-from .db import Job, Notes, Transcript, Video, init_db, session_scope
+from .db import Batch, Job, Notes, Transcript, Video, init_db, session_scope
 from .errors import MESSAGES, AppError
 from .jobs import find_cached_notes
-from .llm import active_model
+from .llm import active_model, get_llm
+from .pipeline import qa
 from .queue import enqueue
 from .render import RendererUnavailable
 
@@ -59,6 +60,20 @@ RETRYABLE = {
     "transcript_failed",
     "youtube_blocked",
 }
+
+
+class Turn(BaseModel):
+    question: str = Field(max_length=500)
+    answer: str = Field(max_length=2000)
+
+
+class Ask(BaseModel):
+    question: str = Field(min_length=1, max_length=500)
+    history: list[Turn] = Field(default_factory=list, max_length=6)
+
+
+class CreatePlaylist(BaseModel):
+    url: str = Field(max_length=2000)
 
 
 class CreateNotes(BaseModel):
@@ -108,7 +123,7 @@ def create_notes(body: CreateNotes, request: Request):
             if running:
                 return {"job_id": running.id}
 
-        if not ratelimit.allow(request.client.host if request.client else "unknown"):
+        if not ratelimit.allow(_client_ip(request)):
             raise HTTPException(429, "Too many requests. Please try again in a while.")
 
         job = Job(video_id=video.id)
@@ -265,6 +280,155 @@ def delete_notes(notes_id: str):
         if notes is None:
             raise HTTPException(404, "Notes not found.")
         db.delete(notes)
+
+
+def _client_ip(request: Request) -> str:
+    return request.client.host if request.client else "unknown"
+
+
+@app.post("/api/notes/{notes_id}/ask")
+def ask_about_notes(notes_id: str, body: Ask, request: Request):
+    """Answers a question from the transcript the notes were written from."""
+    with session_scope() as db:
+        notes = db.get(Notes, notes_id)
+        if notes is None:
+            raise HTTPException(404, "Notes not found.")
+        transcript = db.get(Transcript, notes.transcript_id) if notes.transcript_id else None
+        if transcript is None:  # notes made before transcripts were linked: the same video's text
+            transcript = db.scalars(
+                select(Transcript).where(
+                    Transcript.video_id == notes.video_id, Transcript.source == notes.source
+                )
+            ).first()
+        if transcript is None:
+            raise AppError("transcript_missing")
+        content, segments, has_timestamps = notes.content, transcript.segments, transcript.has_timestamps
+
+    if not ratelimit.allow(_client_ip(request)):
+        raise HTTPException(429, "Too many requests. Please try again in a while.")
+    history = [(turn.question, turn.answer) for turn in body.history]
+    return qa.answer_question(get_llm(), content, segments, has_timestamps, body.question, history)
+
+
+@app.post("/api/playlists", status_code=202)
+def create_playlist(body: CreatePlaylist, request: Request):
+    """Queues notes for every video in a playlist (up to MAX_PLAYLIST_VIDEOS)."""
+    playlist_id = playlist.extract_playlist_id(body.url)
+    found = playlist.resolve(playlist_id)
+    ip, model = _client_ip(request), active_model()
+    items, queued = [], []
+    with session_scope() as db:
+        for entry in found.videos:
+            video = db.scalars(select(Video).where(Video.youtube_id == entry["id"])).first()
+            if video is None:
+                video = Video(youtube_id=entry["id"])
+                db.add(video)
+                db.flush()
+            item = {"youtube_id": entry["id"], "title": entry["title"], "job_id": None, "skipped": ""}
+            cached = find_cached_notes(db, video.id, model)
+            running = db.scalars(
+                select(Job).where(
+                    Job.video_id == video.id,
+                    Job.status.in_(["queued", "running"]),
+                    Job.transcript_id.is_(None),
+                )
+            ).first()
+            if cached:
+                job = Job(video_id=video.id, status="done", stage="done", notes_id=cached.id)
+                db.add(job)
+                db.flush()
+                item["job_id"] = job.id
+            elif running:
+                item["job_id"] = running.id
+            elif not ratelimit.allow(ip):
+                item["skipped"] = "rate_limited"  # submit the playlist again later to continue
+            else:
+                job = Job(video_id=video.id)
+                db.add(job)
+                db.flush()
+                item["job_id"] = job.id
+                queued.append(job.id)
+            items.append(item)
+        batch = Batch(playlist_id=playlist_id, title=found.title, truncated=found.truncated, items=items)
+        db.add(batch)
+        db.flush()
+        batch_id = batch.id
+
+    for job_id in queued:
+        try:
+            enqueue(job_id)
+        except Exception:
+            log.exception("Could not queue job")
+            with session_scope() as db:
+                row = db.get(Job, job_id)
+                row.status, row.error_code = "failed", "queue_unavailable"
+                row.error_message = MESSAGES["queue_unavailable"]
+    return {"batch_id": batch_id}
+
+
+def _batch_items(db, batch: Batch) -> list[dict]:
+    job_ids = [i["job_id"] for i in batch.items if i["job_id"]]
+    jobs = {j.id: j for j in db.scalars(select(Job).where(Job.id.in_(job_ids)))}
+    out = []
+    for item in batch.items:
+        job = jobs.get(item["job_id"])
+        skipped_error = MESSAGES["rate_limited"] if item["skipped"] else None
+        out.append(
+            {
+                "youtube_id": item["youtube_id"],
+                "title": item["title"],
+                "status": job.status if job else "skipped",
+                "stage": job.stage if job else "",
+                "job_id": item["job_id"],
+                "notes_id": job.notes_id if job else None,
+                "error": job.error_message if job else skipped_error,
+                "retryable": bool(job and job.status == "failed" and job.error_code in RETRYABLE),
+            }
+        )
+    return out
+
+
+@app.get("/api/batches/{batch_id}")
+def get_batch(batch_id: str):
+    with session_scope() as db:
+        batch = db.get(Batch, batch_id)
+        if batch is None:
+            raise HTTPException(404, "Batch not found.")
+        items = _batch_items(db, batch)
+        return {
+            "id": batch.id,
+            "title": batch.title,
+            "truncated": batch.truncated,
+            "items": items,
+            "finished": all(i["status"] in ("done", "failed", "skipped") for i in items),
+        }
+
+
+@app.get("/api/batches/{batch_id}/export")
+def export_batch(batch_id: str, format: Literal["md"] = "md"):
+    """Every finished notes in the batch as one Markdown file."""
+    with session_scope() as db:
+        batch = db.get(Batch, batch_id)
+        if batch is None:
+            raise HTTPException(404, "Batch not found.")
+        notes_ids = [i["notes_id"] for i in _batch_items(db, batch) if i["notes_id"]]
+        title = batch.title
+    parts = []
+    for notes_id in notes_ids:
+        try:
+            notes, meta = _load(notes_id)
+        except HTTPException:  # deleted since the job finished
+            continue
+        parts.append((notes.content, meta))
+    if not parts:
+        raise HTTPException(409, "None of the notes in this batch are ready yet.")
+    data = export.batch_markdown(title, parts).encode()
+    name = export.filename(title or "playlist", "md")
+    return Response(
+        data,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
 
 
 EXPORTS = {

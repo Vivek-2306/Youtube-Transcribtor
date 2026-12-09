@@ -42,3 +42,10 @@ class Enrichment(BaseModel):
 
 class DiagramFix(BaseModel):
     diagram_mermaid: str | None
+
+
+class Answer(BaseModel):
+    covered: bool
+    from_video: str
+    ai_context: str
+    citations: list[int]

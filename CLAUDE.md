@@ -22,6 +22,11 @@ Request flow: `main.py` creates a `Job` -> `queue.py` (thread pool, or Dramatiq 
   shape change touches `pipeline/`, `export.py` (three builders) and `frontend/src/api.ts`.
 - All LLM calls go through `LLM.generate(system, user, schema)` with schemas from
   `pipeline/schemas.py`. A new schema also needs a branch in `demo_llm.py`.
+- Questions (`POST /api/notes/{id}/ask`) use the stored transcript via `Notes.transcript_id`, the `ASK`
+  prompt and the `Answer` schema. They are never cached and do not need a `PROMPT_VERSION` bump.
+  Video facts (`from_video`, cited times) stay separate from `ai_context`.
+- Playlists: `playlist.py` lists videos with yt-dlp from a URL built from the validated id; a `Batch`
+  row holds one job per video, and rate-limited videos are skipped, not failed.
 - Bump `PROMPT_VERSION` when prompts change; it is part of the cache key. Pasted-transcript
   notes are never served from cache.
 - Source points and AI additions come from separate prompts and stay in separate fields.

@@ -101,6 +101,7 @@ def _run(job_id: str) -> None:
     with session_scope() as db:
         notes = Notes(
             video_id=video.id,
+            transcript_id=transcript.id,
             content={
                 **content,
                 "transcript": {

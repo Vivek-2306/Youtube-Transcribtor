@@ -48,6 +48,32 @@ export interface NotesPage {
   items: NotesSummary[]
 }
 
+export interface Answer {
+  covered: boolean
+  from_video: string
+  ai_context: string
+  citations: number[]
+}
+
+export interface BatchItem {
+  youtube_id: string
+  title: string
+  status: 'queued' | 'running' | 'done' | 'failed' | 'skipped'
+  stage: string
+  job_id: string | null
+  notes_id: string | null
+  error: string | null
+  retryable: boolean
+}
+
+export interface Batch {
+  id: string
+  title: string
+  truncated: boolean
+  items: BatchItem[]
+  finished: boolean
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init)
   if (!response.ok) {
@@ -68,6 +94,19 @@ export const api = {
     }),
   job: (id: string) => request<Job>(`/api/jobs/${id}`),
   notes: (id: string) => request<Notes>(`/api/notes/${id}`),
+  ask: (id: string, question: string, history: { question: string; answer: string }[]) =>
+    request<Answer>(`/api/notes/${id}/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question, history }),
+    }),
+  createPlaylist: (url: string) =>
+    request<{ batch_id: string }>('/api/playlists', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url }),
+    }),
+  batch: (id: string) => request<Batch>(`/api/batches/${id}`),
   retry: (id: string) => request<{ job_id: string }>(`/api/jobs/${id}/retry`, { method: 'POST' }),
   list: (q = '', offset = 0, limit = 20) =>
     request<NotesPage>(`/api/notes?${new URLSearchParams({ q, offset: String(offset), limit: String(limit) })}`),
