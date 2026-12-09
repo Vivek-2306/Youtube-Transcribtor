@@ -9,3 +9,16 @@ export function watchUrl(videoId: string, seconds?: number): string {
   const url = `https://www.youtube.com/watch?v=${videoId}`
   return seconds === undefined ? url : `${url}&t=${Math.floor(seconds)}s`
 }
+
+/** Index of the section being played: the last one that starts at or before `time`, or -1. */
+export function activeSection(starts: number[], time: number): number {
+  let active = -1
+  starts.forEach((start, i) => {
+    if (start <= time && (active === -1 || start >= starts[active])) active = i
+  })
+  return active
+}
+
+export function thumbUrl(videoId: string): string {
+  return `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`
+}

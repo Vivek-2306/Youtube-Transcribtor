@@ -32,6 +32,7 @@ export interface Job {
   notes_id: string | null
   error_code: string | null
   error: string | null
+  retryable: boolean
 }
 
 export interface NotesSummary {
@@ -39,6 +40,12 @@ export interface NotesSummary {
   title: string
   channel: string
   youtube_id: string
+  created_at: string
+}
+
+export interface NotesPage {
+  total: number
+  items: NotesSummary[]
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -61,6 +68,8 @@ export const api = {
     }),
   job: (id: string) => request<Job>(`/api/jobs/${id}`),
   notes: (id: string) => request<Notes>(`/api/notes/${id}`),
-  list: () => request<NotesSummary[]>('/api/notes'),
+  retry: (id: string) => request<{ job_id: string }>(`/api/jobs/${id}/retry`, { method: 'POST' }),
+  list: (q = '', offset = 0, limit = 20) =>
+    request<NotesPage>(`/api/notes?${new URLSearchParams({ q, offset: String(offset), limit: String(limit) })}`),
   remove: (id: string) => request<void>(`/api/notes/${id}`, { method: 'DELETE' }),
 }

@@ -11,6 +11,7 @@ MESSAGES = {
     "llm_not_configured": "No LLM API key is set. Add ANTHROPIC_API_KEY to .env "
     "(or set LLM_PROVIDER=demo) and restart the backend.",
     "llm_auth": "The LLM provider rejected the API key.",
+    "llm_busy": "The AI service is busy or unreachable right now. Please retry in a minute.",
     "llm_failed": "The AI service failed after several attempts. Please retry.",
     "interrupted": "The server restarted while this job was running. Please retry.",
     "queue_unavailable": "The job queue is not reachable. Check that Redis is running.",

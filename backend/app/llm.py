@@ -12,6 +12,8 @@ from .errors import AppError
 log = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
+MAX_RETRIES = 5
+
 
 class LLM(Protocol):
     model: str
@@ -26,8 +28,9 @@ class ClaudeLLM:
         import anthropic
 
         self._anthropic = anthropic
-        # The SDK retries timeouts, 429 and 5xx itself.
-        self._client = anthropic.Anthropic(api_key=api_key, max_retries=2, timeout=600)
+        # The SDK retries timeouts, connection errors, 429 and 5xx (including 529 overloaded) with
+        # exponential backoff, and honours Retry-After. Five retries ride out a short outage.
+        self._client = anthropic.Anthropic(api_key=api_key, max_retries=MAX_RETRIES, timeout=600)
         self.model = model
         self.effort = effort
         self.input_tokens = 0
@@ -36,6 +39,11 @@ class ClaudeLLM:
 
     def generate(self, system: str, user: str, schema: type[T]) -> T:
         anthropic = self._anthropic
+        transient = (
+            anthropic.RateLimitError,
+            anthropic.InternalServerError,
+            anthropic.APIConnectionError,
+        )
         problem: Exception | str = ""
         for _ in range(3):  # first try plus two retries for invalid output
             try:
@@ -55,6 +63,9 @@ class ClaudeLLM:
                 raise AppError("llm_auth") from exc
             except (anthropic.BadRequestError, anthropic.NotFoundError) as exc:
                 raise AppError("llm_failed", f"The AI request was rejected: {exc.message}") from exc
+            except transient as exc:
+                # Still failing after the SDK's own retries: busy or unreachable, worth a manual retry.
+                raise AppError("llm_busy") from exc
             except anthropic.APIError as exc:
                 raise AppError("llm_failed") from exc
             except ValidationError as exc:
