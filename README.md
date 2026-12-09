@@ -43,8 +43,9 @@ Command line only: `cd backend; .venv\Scripts\python -m app.cli <url> -o notes.m
 | Method | Path | Purpose |
 |---|---|---|
 | POST | `/api/notes` | `{url, transcript?, force?}`, returns `job_id` |
-| GET | `/api/jobs/{id}` | Status, stage, error, `notes_id` |
-| GET | `/api/notes` | Recent notes |
+| GET | `/api/jobs/{id}` | Status, stage, error, `retryable`, `notes_id` |
+| POST | `/api/jobs/{id}/retry` | Run a failed job again (only for errors that can succeed on a retry) |
+| GET | `/api/notes?q=&limit=&offset=` | One page of notes, `{total, items}`; `q` matches title or channel |
 | GET / DELETE | `/api/notes/{id}` | Read or delete notes |
 | GET | `/api/notes/{id}/export?format=md\|docx\|pdf` | Download |
 | GET | `/api/health` | Model and whether a key is set |

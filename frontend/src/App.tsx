@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, type Job, type Notes, type NotesSummary } from './api'
 import NotesView from './NotesView'
-import { watchUrl } from './util'
+import { thumbUrl, watchUrl } from './util'
 
 const STAGES = [
   ['queued', 'Waiting to start'],
@@ -23,16 +23,53 @@ export default function App() {
   const [job, setJob] = useState<Job | null>(null)
   const [notes, setNotes] = useState<Notes | null>(null)
   const [history, setHistory] = useState<NotesSummary[]>([])
+  const [total, setTotal] = useState(0)
+  const [query, setQuery] = useState('')
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [pollKey, setPollKey] = useState(0)
+  const [retrying, setRetrying] = useState(false)
+  const latestList = useRef(0)
   const [error, setError] = useState('')
   const [warning, setWarning] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
-  const refreshHistory = useCallback(() => {
-    api.list().then(setHistory).catch(() => {})
+  // Replaces the list with the first page. Only the newest request may update the screen.
+  const refreshHistory = useCallback((q = '') => {
+    const ticket = ++latestList.current
+    api
+      .list(q)
+      .then((page) => {
+        if (ticket !== latestList.current) return
+        setHistory(page.items)
+        setTotal(page.total)
+      })
+      .catch(() => {})
   }, [])
 
+  async function loadMore() {
+    const ticket = latestList.current
+    setLoadingMore(true)
+    try {
+      const page = await api.list(query, history.length)
+      if (ticket !== latestList.current) return
+      setHistory((current) => [...current, ...page.items.filter((x) => !current.some((y) => y.id === x.id))])
+      setTotal(page.total)
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      setLoadingMore(false)
+    }
+  }
+
+  // The list is loaded whenever it is on screen, and re-searched as you type after a short pause.
+  const showList = !notes && !jobId
   useEffect(() => {
-    refreshHistory()
+    if (!showList) return
+    const timer = window.setTimeout(() => refreshHistory(query.trim()), query ? 250 : 0)
+    return () => window.clearTimeout(timer)
+  }, [query, showList, refreshHistory])
+
+  useEffect(() => {
     api
       .health()
       .then((h) => {
@@ -40,7 +77,7 @@ export default function App() {
         else if (h.model === 'demo') setWarning('Demo mode: notes are placeholders, not written by AI.')
       })
       .catch(() => setWarning('The backend is not reachable.'))
-  }, [refreshHistory])
+  }, [])
 
   // The URL hash holds the current job or notes, so refresh and back work.
   useEffect(() => {
@@ -69,7 +106,6 @@ export default function App() {
         failures = 0
         setJob(next)
         if (next.status === 'done') {
-          refreshHistory()
           window.location.replace(`#/notes/${next.notes_id}`)
           return
         }
@@ -89,7 +125,22 @@ export default function App() {
       active = false
       window.clearTimeout(timer)
     }
-  }, [jobId, refreshHistory])
+  }, [jobId, pollKey])
+
+  async function retry() {
+    if (!jobId) return
+    setRetrying(true)
+    try {
+      await api.retry(jobId)
+      setError('')
+      setJob(null)
+      setPollKey((k) => k + 1) // restart polling for the same job
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      setRetrying(false)
+    }
+  }
 
   async function start(link: string, text?: string, force = false) {
     setError('')
@@ -112,7 +163,7 @@ export default function App() {
   async function remove(id: string) {
     if (!window.confirm('Delete these notes?')) return
     await api.remove(id).catch((e) => setError(message(e)))
-    refreshHistory()
+    refreshHistory(query.trim())
     if (notes?.id === id) window.location.hash = ''
   }
 
@@ -120,7 +171,7 @@ export default function App() {
   const current = STAGES.findIndex(([key]) => key === (job?.stage ?? 'queued'))
 
   return (
-    <main className="mx-auto max-w-3xl space-y-5 px-4 py-8">
+    <main className={`mx-auto space-y-5 px-4 py-8 ${notes ? 'max-w-6xl' : 'max-w-3xl'}`}>
       <header>
         <h1 className="text-3xl font-bold">
           <a href="#">
@@ -165,6 +216,11 @@ export default function App() {
       {error && (
         <p role="alert" className="card border-red-400 text-red-700 dark:border-red-700 dark:text-red-400">
           {error}
+          {job?.retryable && (
+            <button className="btn ml-3" onClick={retry} disabled={retrying}>
+              {retrying ? 'Retrying…' : '↻ Retry'}
+            </button>
+          )}
         </p>
       )}
 
@@ -193,15 +249,39 @@ export default function App() {
         />
       )}
 
-      {!notes && !jobId && history.length > 0 && (
+      {showList && (history.length > 0 || query) && (
         <section className="card">
-          <h2 className="text-lg font-semibold">Recent notes</h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-lg font-semibold">Recent notes</h2>
+            <input
+              className="field max-w-xs"
+              type="search"
+              aria-label="Search notes by title or channel"
+              placeholder="Search title or channel"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          </div>
+          {history.length === 0 && <p className="mt-3 text-sm text-slate-500">No notes match “{query}”.</p>}
           <ul className="mt-2 divide-y divide-slate-200 dark:divide-slate-800">
             {history.map((item) => (
               <li key={item.id} className="flex items-center justify-between gap-3 py-2">
-                <a className="hover:underline" href={`#/notes/${item.id}`}>
-                  {item.title}
-                  <span className="ml-2 text-sm text-slate-500">{item.channel}</span>
+                <a className="flex min-w-0 items-center gap-3 hover:underline" href={`#/notes/${item.id}`}>
+                  <img
+                    className="h-12 w-20 shrink-0 rounded bg-slate-200 object-cover dark:bg-slate-800"
+                    src={thumbUrl(item.youtube_id)}
+                    alt=""
+                    loading="lazy"
+                    referrerPolicy="no-referrer"
+                  />
+                  <span className="min-w-0">
+                    <span className="block truncate">{item.title}</span>
+                    <span className="block truncate text-sm text-slate-500">
+                      {item.channel}
+                      {item.channel && ' · '}
+                      {new Date(item.created_at + 'Z').toLocaleDateString()}
+                    </span>
+                  </span>
                 </a>
                 <button className="btn" onClick={() => remove(item.id)}>
                   Delete
@@ -209,6 +289,16 @@ export default function App() {
               </li>
             ))}
           </ul>
+          {history.length < total && (
+            <div className="mt-3 flex items-center justify-between text-sm text-slate-500">
+              <span>
+                Showing {history.length} of {total}
+              </span>
+              <button className="btn" onClick={loadMore} disabled={loadingMore}>
+                {loadingMore ? 'Loading…' : 'Load more'}
+              </button>
+            </div>
+          )}
         </section>
       )}
     </main>

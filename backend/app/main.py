@@ -2,11 +2,11 @@ import logging
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from sqlalchemy import select, update
+from sqlalchemy import func, or_, select, update
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import export, ratelimit, youtube
@@ -47,6 +47,18 @@ app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1
 @app.exception_handler(AppError)
 def app_error_handler(request: Request, exc: AppError):
     return JSONResponse({"code": exc.code, "detail": exc.message}, status_code=400)
+
+
+# Failures that can succeed on a second attempt. The others need the user to change something.
+RETRYABLE = {
+    "llm_busy",
+    "llm_failed",
+    "interrupted",
+    "queue_unavailable",
+    "internal",
+    "transcript_failed",
+    "youtube_blocked",
+}
 
 
 class CreateNotes(BaseModel):
@@ -137,7 +149,40 @@ def get_job(job_id: str):
             "notes_id": job.notes_id,
             "error_code": job.error_code,
             "error": job.error_message,
+            "retryable": job.status == "failed" and job.error_code in RETRYABLE,
         }
+
+
+@app.post("/api/jobs/{job_id}/retry", status_code=202)
+def retry_job(job_id: str, request: Request):
+    """Runs a failed job again, reusing its stored transcript if it has one."""
+    with session_scope() as db:
+        job = db.get(Job, job_id)
+        if job is None:
+            raise HTTPException(404, "Job not found.")
+        if job.status != "failed" or job.error_code not in RETRYABLE:
+            raise HTTPException(409, "This job cannot be retried.")
+        if not ratelimit.allow(request.client.host if request.client else "unknown"):
+            raise HTTPException(429, "Too many requests. Please try again in a while.")
+        # Conditional update, so two quick clicks queue the job only once.
+        claimed = db.execute(
+            update(Job)
+            .where(Job.id == job_id, Job.status == "failed")
+            .values(status="queued", stage="queued", error_code=None, error_message=None)
+        )
+        if claimed.rowcount != 1:
+            raise HTTPException(409, "This job cannot be retried.")
+
+    try:
+        enqueue(job_id)
+    except Exception as exc:
+        log.exception("Could not queue job")
+        with session_scope() as db:
+            row = db.get(Job, job_id)
+            row.status, row.error_code = "failed", "queue_unavailable"
+            row.error_message = MESSAGES["queue_unavailable"]
+        raise AppError("queue_unavailable") from exc
+    return {"job_id": job_id}
 
 
 def _load(notes_id: str) -> tuple[Notes, dict]:
@@ -155,19 +200,49 @@ def _load(notes_id: str) -> tuple[Notes, dict]:
         return notes, meta
 
 
+def _like(text: str) -> str:
+    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
 @app.get("/api/notes")
-def list_notes():
+def list_notes(
+    q: str = Query("", max_length=100),
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+):
+    """One page of notes, newest first. q matches the video title or channel."""
+    filters = []
+    for word in q.split()[:5]:  # every word must match the title or the channel
+        pattern = _like(word)
+        filters.append(
+            or_(Video.title.ilike(pattern, escape="\\"), Video.channel.ilike(pattern, escape="\\"))
+        )
     with session_scope() as db:
+        total = db.scalar(
+            select(func.count(Notes.id)).join(Video, Video.id == Notes.video_id).where(*filters)
+        )
         rows = db.execute(
             select(Notes, Video)
             .join(Video, Video.id == Notes.video_id)
-            .order_by(Notes.created_at.desc())
-            .limit(30)
+            .where(*filters)
+            .order_by(Notes.created_at.desc(), Notes.id)
+            .limit(limit)
+            .offset(offset)
         ).all()
-        return [
-            {"id": n.id, "title": n.content["title"], "channel": v.channel, "youtube_id": v.youtube_id}
-            for n, v in rows
-        ]
+        return {
+            "total": total,
+            "items": [
+                {
+                    "id": n.id,
+                    "title": n.content["title"],
+                    "channel": v.channel,
+                    "youtube_id": v.youtube_id,
+                    "created_at": n.created_at.isoformat(),
+                }
+                for n, v in rows
+            ],
+        }
 
 
 @app.get("/api/notes/{notes_id}")

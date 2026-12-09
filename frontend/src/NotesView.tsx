@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import type { Notes, Section } from './api'
 import Diagram from './Diagram'
-import { clock, watchUrl } from './util'
+import { useYouTubePlayer } from './Player'
+import { activeSection, clock, watchUrl } from './util'
 
 const FORMATS = [
   ['md', 'Markdown'],
@@ -44,10 +45,83 @@ function AiBlock({ ai }: { ai: Section['ai'] }) {
   )
 }
 
+function Sidebar({
+  notes,
+  player,
+  active,
+}: {
+  notes: Notes
+  player: ReturnType<typeof useYouTubePlayer>
+  active: number
+}) {
+  const [open, setOpen] = useState(() => window.matchMedia('(min-width: 1024px)').matches)
+
+  function jump(index: number) {
+    const target = document.getElementById(`section-${index}`)
+    target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    target?.focus({ preventScroll: true })
+  }
+
+  return (
+    <aside className="space-y-4 lg:sticky lg:top-4 lg:order-2 lg:max-h-[calc(100vh-2rem)] lg:self-start lg:overflow-y-auto">
+      <div className="card p-2">
+        {/* The player is mounted even when hidden by an error, so the hook can retry on a new video. */}
+        <div
+          ref={player.mount}
+          className={`aspect-video w-full overflow-hidden rounded-lg bg-black [&_iframe]:h-full [&_iframe]:w-full ${
+            player.failed ? 'hidden' : ''
+          }`}
+        />
+        {player.failed && (
+          <p className="p-3 text-sm text-slate-500">The player could not load. Timestamps open YouTube instead.</p>
+        )}
+      </div>
+      <nav className="card" aria-label="Outline">
+        <button
+          className="flex w-full cursor-pointer items-center justify-between text-left font-semibold"
+          aria-expanded={open}
+          onClick={() => setOpen(!open)}
+        >
+          Outline
+          <span aria-hidden>{open ? '−' : '+'}</span>
+        </button>
+        {open && (
+          <ol className="mt-2 space-y-0.5 text-sm">
+            {notes.sections.map((section, i) => (
+              <li key={i}>
+                <button
+                  className={`flex w-full cursor-pointer gap-2 rounded px-2 py-1 text-left hover:bg-slate-100 dark:hover:bg-slate-800 ${
+                    i === active ? 'bg-violet-100 font-semibold dark:bg-violet-950' : ''
+                  }`}
+                  aria-current={i === active ? 'true' : undefined}
+                  onClick={() => jump(i)}
+                >
+                  {notes.has_timestamps && (
+                    <span className="w-12 shrink-0 text-slate-500 tabular-nums">{clock(section.start_sec)}</span>
+                  )}
+                  <span>{section.heading}</span>
+                </button>
+              </li>
+            ))}
+          </ol>
+        )}
+      </nav>
+    </aside>
+  )
+}
+
 export default function NotesView({ notes, onRegenerate }: { notes: Notes; onRegenerate: () => void }) {
   const [showAi, setShowAi] = useState(true)
   const [downloading, setDownloading] = useState('')
   const [error, setError] = useState('')
+  const player = useYouTubePlayer(notes.youtube_id)
+  const playing = notes.has_timestamps && player.ready && player.time > 0
+  const active = playing
+    ? activeSection(
+        notes.sections.map((x) => x.start_sec),
+        player.time,
+      )
+    : -1
 
   async function download(format: string) {
     setDownloading(format)
@@ -69,70 +143,88 @@ export default function NotesView({ notes, onRegenerate }: { notes: Notes; onReg
   }
 
   return (
-    <article className="space-y-4">
-      <header className="card">
-        <h2 className="text-2xl font-bold">{notes.title}</h2>
-        <p className="mt-1 text-sm text-slate-500">
-          <a className="underline" href={watchUrl(notes.youtube_id)} target="_blank" rel="noreferrer">
-            {notes.video_title || 'Watch on YouTube'}
-          </a>
-          {notes.channel && ` · ${notes.channel}`}
-        </p>
-        <p className="mt-2 text-sm text-amber-700 dark:text-amber-400">
-          {notes.is_auto_generated && 'Based on auto-generated captions, which can contain errors. '}
-          Content shown only on screen (slides, code) is not included.
-        </p>
-        <div className="mt-4 flex flex-wrap items-center gap-2">
-          {FORMATS.map(([format, label]) => (
-            <button key={format} className="btn" disabled={!!downloading} onClick={() => download(format)}>
-              {downloading === format ? 'Preparing…' : `⬇ ${label}`}
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+      <Sidebar notes={notes} player={player} active={active} />
+      <article className="space-y-4 lg:order-1">
+        <header className="card">
+          <h2 className="text-2xl font-bold">{notes.title}</h2>
+          <p className="mt-1 text-sm text-slate-500">
+            <a className="underline" href={watchUrl(notes.youtube_id)} target="_blank" rel="noreferrer">
+              {notes.video_title || 'Watch on YouTube'}
+            </a>
+            {notes.channel && ` · ${notes.channel}`}
+          </p>
+          <p className="mt-2 text-sm text-amber-700 dark:text-amber-400">
+            {notes.is_auto_generated && 'Based on auto-generated captions, which can contain errors. '}
+            Content shown only on screen (slides, code) is not included.
+          </p>
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            {FORMATS.map(([format, label]) => (
+              <button key={format} className="btn" disabled={!!downloading} onClick={() => download(format)}>
+                {downloading === format ? 'Preparing…' : `⬇ ${label}`}
+              </button>
+            ))}
+            <button className="btn" onClick={onRegenerate}>
+              ↻ Regenerate
             </button>
-          ))}
-          <button className="btn" onClick={onRegenerate}>
-            ↻ Regenerate
-          </button>
-          <label className="ml-auto flex items-center gap-2 text-sm">
-            <input type="checkbox" checked={showAi} onChange={(e) => setShowAi(e.target.checked)} />
-            Show AI explanations
-          </label>
-        </div>
-        {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
-      </header>
-
-      <section className="card">
-        <h3 className="text-lg font-semibold">Summary</h3>
-        <p className="mt-2">{notes.summary}</p>
-      </section>
-
-      {notes.sections.map((section, i) => (
-        <section key={i} className="card">
-          <div className="flex items-baseline justify-between gap-3">
-            <h3 className="text-lg font-semibold">{section.heading}</h3>
-            {notes.has_timestamps && (
-              <a
-                className="shrink-0 text-sm text-blue-600 hover:underline dark:text-blue-400"
-                href={watchUrl(notes.youtube_id, section.start_sec)}
-                target="_blank"
-                rel="noreferrer"
-              >
-                ▶ {clock(section.start_sec)}
-              </a>
-            )}
+            <label className="ml-auto flex items-center gap-2 text-sm">
+              <input type="checkbox" checked={showAi} onChange={(e) => setShowAi(e.target.checked)} />
+              Show AI explanations
+            </label>
           </div>
-          <Bullets items={section.points} />
-          {showAi && <AiBlock ai={section.ai} />}
+          {error && <p className="mt-2 text-sm text-red-600">{error}</p>}
+        </header>
+
+        <section className="card">
+          <h3 className="text-lg font-semibold">Summary</h3>
+          <p className="mt-2">{notes.summary}</p>
         </section>
-      ))}
 
-      <section className="card">
-        <h3 className="text-lg font-semibold">Key takeaways</h3>
-        <Bullets items={notes.key_takeaways} />
-      </section>
+        {notes.sections.map((section, i) => (
+          <section
+            key={i}
+            id={`section-${i}`}
+            tabIndex={-1}
+            className={`card scroll-mt-4 outline-none focus-visible:ring-2 focus-visible:ring-violet-500 ${
+              i === active ? 'ring-2 ring-violet-400' : ''
+            }`}
+          >
+            <div className="flex items-baseline justify-between gap-3">
+              <h3 className="text-lg font-semibold">{section.heading}</h3>
+              {notes.has_timestamps && (
+                <a
+                  className="shrink-0 text-sm text-blue-600 hover:underline dark:text-blue-400"
+                  href={watchUrl(notes.youtube_id, section.start_sec)}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={(e) => {
+                    // Plays in the page when the player is ready; otherwise the link opens YouTube.
+                    if (player.seek(section.start_sec)) {
+                      e.preventDefault()
+                      // On wide screens the player is pinned in view; on narrow ones it is at the top.
+                      if (!window.matchMedia('(min-width: 1024px)').matches) window.scrollTo({ top: 0, behavior: 'smooth' })
+                    }
+                  }}
+                >
+                  ▶ {clock(section.start_sec)}
+                </a>
+              )}
+            </div>
+            <Bullets items={section.points} />
+            {showAi && <AiBlock ai={section.ai} />}
+          </section>
+        ))}
 
-      <p className="text-center text-xs text-slate-500">
-        {notes.model} · {notes.usage.input_tokens.toLocaleString()} input /{' '}
-        {notes.usage.output_tokens.toLocaleString()} output tokens
-      </p>
-    </article>
+        <section className="card">
+          <h3 className="text-lg font-semibold">Key takeaways</h3>
+          <Bullets items={notes.key_takeaways} />
+        </section>
+
+        <p className="text-center text-xs text-slate-500">
+          {notes.model} · {notes.usage.input_tokens.toLocaleString()} input /{' '}
+          {notes.usage.output_tokens.toLocaleString()} output tokens
+        </p>
+      </article>
+    </div>
   )
 }
