@@ -128,6 +128,30 @@ def clean_diagram(code: str | None) -> str | None:
     return "\n".join(lines).strip() or None
 
 
+LANGUAGE = re.compile(r"[a-z0-9+#.-]{1,20}")
+MAX_CODE_CHARS = 4000
+MAX_MATH_CHARS = 1500
+
+
+def clean_code(code: str | None, language: str) -> tuple[str | None, str]:
+    """Strips fences and bounds the size; returns (code, language)."""
+    if not code or not code.strip():
+        return None, ""
+    code = re.sub(r"^\s*```[^\n]*\n|\n?```\s*$", "", code.strip("\n"))
+    code = "\n".join(line.rstrip() for line in code.splitlines()).strip("\n")
+    if not code or len(code) > MAX_CODE_CHARS:
+        return None, ""
+    language = language.strip().lower()
+    return code, language if LANGUAGE.fullmatch(language) else ""
+
+
+def clean_math(text: str | None) -> str | None:
+    if not text or not text.strip():
+        return None
+    text = "\n".join(line.rstrip() for line in text.strip().splitlines())
+    return text if len(text) <= MAX_MATH_CHARS else None
+
+
 def _sections_block(batch: list[tuple[int, dict]]) -> str:
     body = "\n".join(
         f'<section index="{i}" heading={json.dumps(x["heading"])}>\n'
@@ -144,10 +168,14 @@ def _enrich(llm: LLM, batch: list[tuple[int, dict]]) -> None:
     for index, section in batch:
         item = by_index.get(index)
         if item:
+            code, language = clean_code(item.code_snippet, item.code_language)
             section["ai"] = {
                 "extra_points": item.extra_points,
                 "simple_example": item.simple_example,
                 "practical_example": item.practical_example,
+                "code_snippet": code,
+                "code_language": language,
+                "math_example": clean_math(item.math_example),
                 "diagram_mermaid": clean_diagram(item.diagram_mermaid),
             }
 
@@ -204,6 +232,9 @@ def generate_notes(
                 "extra_points": [],
                 "simple_example": "",
                 "practical_example": "",
+                "code_snippet": None,
+                "code_language": "",
+                "math_example": None,
                 "diagram_mermaid": None,
             }
 

@@ -120,3 +120,52 @@ def test_filename_is_ascii_and_header_safe(title, expected):
 def test_clock_formats():
     assert export.clock(59) == "0:59"
     assert export.clock(3725) == "1:02:05"
+
+
+def snippet_notes(code, language="python", math="Solve 2x = 8\nx = 4\nAnswer: 4"):
+    notes = make_notes(diagram=None)
+    notes["sections"][0]["ai"] |= {"code_snippet": code, "code_language": language, "math_example": math}
+    return notes
+
+
+def test_markdown_code_fence_cannot_be_closed_by_the_code():
+    code = "print('''```\n# now outside the fence?\n<script>alert(1)</script>''')\n````"
+    text = export.to_markdown(snippet_notes(code), META)
+    start = text.index("**Code example (python):**")
+    block = text[start:]
+    fence = "`````"  # one longer than the longest run (4) inside the code
+    assert f"\n{fence}python\n{code}\n{fence}\n" in block
+    # No line of the code could end the block early, because the fence is longer than any run in it.
+    assert all(len(run) < len(fence) for run in re.findall(r"`+", code))
+    assert "**Math example:**" in text and "\ntext\nSolve 2x = 8" not in text
+
+
+def test_markdown_math_example_is_a_text_block():
+    text = export.to_markdown(snippet_notes(None, math="2² = 4\nAnswer: 4"), META)
+    assert "**Math example:**\n\n```text\n2² = 4\nAnswer: 4\n```" in text
+    assert "Code example" not in text
+
+
+def test_language_label_is_sanitised():
+    text = export.to_markdown(snippet_notes("x", language="py\n```<script>"), META)
+    assert "**Code example (pyscript):**" in text and "```pyscript\nx\n```" in text
+
+
+def test_html_escapes_snippets():
+    page = export.to_html(snippet_notes("if a < b: print('<script>')"), META, None)
+    assert "<pre>if a &lt; b: print(&#x27;&lt;script&gt;&#x27;)</pre>" in page
+    assert "Code example (python)" in page and "Math example" in page
+
+
+def test_docx_contains_snippets_as_plain_text():
+    data = export.to_docx(snippet_notes("a < b\nprint(1)"), META)
+    text = "\n".join(p.text for p in Document(io.BytesIO(data)).paragraphs)
+    assert "Code example (python):" in text and "a < b" in text and "Math example:" in text
+
+
+def test_notes_made_before_snippets_existed_still_export():
+    old = make_notes(diagram=None)
+    for key in ("code_snippet", "code_language", "math_example"):
+        old["sections"][0]["ai"].pop(key, None)  # make_notes already uses the old shape
+    assert "Code example" not in export.to_markdown(old, META)
+    assert export.to_html(old, META, None) and export.to_docx(old, META)

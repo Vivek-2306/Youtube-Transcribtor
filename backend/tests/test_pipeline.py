@@ -1,5 +1,5 @@
 from app.pipeline import schemas as s
-from app.pipeline.notes import chunk_segments, clean_diagram, verify
+from app.pipeline.notes import _enrich, chunk_segments, clean_code, clean_diagram, clean_math, verify
 
 
 def segments(seconds, step=10):
@@ -44,3 +44,37 @@ def test_clean_diagram_strips_unsafe_lines():
     init = "%%{init: {'securityLevel':'loose'}}%%"
     code = f'```mermaid\n{init}\nflowchart LR\n A-->B\n click A href "x"\n```'
     assert clean_diagram(code) == "flowchart LR\n A-->B"
+
+
+def test_clean_code_strips_fences_and_checks_language():
+    assert clean_code("```python\nprint(1)  \n```", "Python") == ("print(1)", "python")
+    assert clean_code("x = 1", "c++") == ("x = 1", "c++")
+    assert clean_code("x = 1", "py thon; rm") == ("x = 1", "")  # not a plain language name
+    assert clean_code("   \n", "python") == (None, "")
+    assert clean_code(None, "python") == (None, "")
+    assert clean_code("x" * 5000, "python") == (None, "")  # too long to be a short snippet
+
+
+def test_clean_math_keeps_lines():
+    assert clean_math("Solve 2x = 8\n x = 4  \nAnswer: 4") == "Solve 2x = 8\n x = 4\nAnswer: 4"
+    assert clean_math("  ") is None and clean_math(None) is None
+    assert clean_math("1" * 2000) is None
+
+
+def test_enrichment_keeps_snippets_apart_from_the_notes_text():
+    extra = s.SectionExtra(
+        index=0,
+        extra_points=["more"],
+        simple_example="a",
+        practical_example="b",
+        code_language="Python",
+        code_snippet="```python\nprint('hi')\n```",
+        math_example=None,
+        diagram_mermaid=None,
+    )
+    sections = [{"heading": "H", "points": ["p"]}]
+    _enrich(Scripted(s.Enrichment(items=[extra])), list(enumerate(sections)))
+    ai = sections[0]["ai"]
+    assert ai["code_snippet"] == "print('hi')" and ai["code_language"] == "python"
+    assert ai["math_example"] is None
+    assert sections[0]["points"] == ["p"]  # source points are untouched

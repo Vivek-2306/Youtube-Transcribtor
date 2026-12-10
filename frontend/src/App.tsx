@@ -251,6 +251,7 @@ export default function App() {
         <NotesView
           key={notes.id}
           notes={notes}
+          onSaved={setNotes}
           onRegenerate={() => {
             const link = watchUrl(notes.youtube_id)
             setUrl(link)

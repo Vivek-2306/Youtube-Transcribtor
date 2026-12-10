@@ -25,6 +25,11 @@ class Settings(BaseSettings):
     rate_limit_per_hour: int = 20
     mermaid_js: str = ""
 
+    # Videos without captions: download the audio and transcribe it here (see audio.py).
+    audio_fallback: bool = False
+    whisper_model: str = "base"  # tiny, base, small, medium: bigger is slower and more accurate
+    audio_max_seconds: int = 60 * 60
+
     # Optional proxy for transcript requests, for hosts YouTube blocks.
     transcript_proxy: str = ""
 

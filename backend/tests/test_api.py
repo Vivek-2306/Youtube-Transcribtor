@@ -257,3 +257,112 @@ def test_batch_export_with_nothing_ready_is_refused(client):
         db.flush()
         batch_id = batch.id
     assert client.get(f"/api/batches/{batch_id}/export").status_code == 409
+
+
+def edit_body(notes, **changes):
+    body = {k: notes[k] for k in ("title", "summary", "sections", "key_takeaways")}
+    return body | changes
+
+
+def test_notes_api_includes_snippet_fields_and_edited_flag(client, notes_id):
+    notes = client.get(f"/api/notes/{notes_id}").json()
+    assert notes["edited"] is False
+    ai = notes["sections"][0]["ai"]
+    assert {"code_snippet", "code_language", "math_example"} <= ai.keys()
+    assert any(s["ai"]["code_snippet"] for s in notes["sections"])  # the demo model writes one
+    assert any(s["ai"]["math_example"] for s in notes["sections"])
+
+
+def test_editing_notes_saves_cleans_and_flags(client):
+    notes_id = make_notes(client, "kkkkkkkkkkk", "Editable", "Tester")
+    notes = client.get(f"/api/notes/{notes_id}").json()
+    first, second = notes["sections"][0], notes["sections"][1]
+    first["heading"] = "  A new   heading "
+    first["points"] = ["kept", "  ", "<script>alert(1)</script>"]
+    first["ai"] |= {
+        "code_snippet": "```js\nlet a = 1  \n```",
+        "code_language": "JS",
+        "diagram_mermaid": None,
+    }
+    body = edit_body(notes, title="  Edited title ", sections=[first, second], key_takeaways=["one", ""])
+    response = client.put(f"/api/notes/{notes_id}", json=body)
+    assert response.status_code == 200, response.text
+    saved = response.json()
+    assert saved["title"] == "Edited title" and saved["edited"] is True
+    assert [s["heading"] for s in saved["sections"]][0] == "A new heading"
+    assert saved["sections"][0]["points"] == ["kept", "<script>alert(1)</script>"]
+    assert saved["sections"][0]["ai"]["code_snippet"] == "let a = 1"  # fence and trailing space removed
+    assert saved["sections"][0]["ai"]["code_language"] == "js"
+    assert saved["key_takeaways"] == ["one"]
+    assert saved["has_timestamps"] == notes["has_timestamps"]  # source details are kept
+    assert len(saved["sections"]) == 2  # the third section was removed
+
+    # The next read and every export use the edited text, still escaped.
+    assert client.get(f"/api/notes/{notes_id}").json()["title"] == "Edited title"
+    markdown = client.get(f"/api/notes/{notes_id}/export?format=md").text
+    assert "# Edited title" in markdown and "<script>" not in markdown
+    assert "let a = 1" in markdown
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"title": "  "},
+        {"sections": []},
+        {"key_takeaways": ["x"] * 16},
+        {"summary": "x" * 3001},
+    ],
+)
+def test_invalid_edits_are_rejected(client, notes_id, change):
+    notes = client.get(f"/api/notes/{notes_id}").json()
+    assert client.put(f"/api/notes/{notes_id}", json=edit_body(notes, **change)).status_code == 422
+    assert client.get(f"/api/notes/{notes_id}").json()["title"] == notes["title"]
+
+
+def test_edit_rejects_a_blank_heading_and_unknown_notes(client, notes_id):
+    notes = client.get(f"/api/notes/{notes_id}").json()
+    good = notes["sections"][0]["heading"]
+    notes["sections"][0]["heading"] = "   "
+    assert client.put(f"/api/notes/{notes_id}", json=edit_body(notes)).status_code == 422
+    notes["sections"][0]["heading"] = good
+    assert client.put("/api/notes/nope", json=edit_body(notes)).status_code == 404
+
+
+def test_edit_cannot_smuggle_in_unsafe_diagram_lines(client):
+    notes_id = make_notes(client, "lllllllllll", "Diagrams", "Tester")
+    notes = client.get(f"/api/notes/{notes_id}").json()
+    init = "%%{init: {'securityLevel':'loose'}}%%"
+    code = f'flowchart LR\n A-->B\n click A href "javascript:alert(1)"\n{init}'
+    notes["sections"][0]["ai"]["diagram_mermaid"] = code
+    saved = client.put(f"/api/notes/{notes_id}", json=edit_body(notes)).json()
+    assert saved["sections"][0]["ai"]["diagram_mermaid"] == "flowchart LR\n A-->B"
+
+
+def test_video_without_captions_uses_audio_and_is_cached(client, monkeypatch):
+    from app import audio
+    from app.config import get_settings
+
+    def no_captions_at_all(video_id):
+        raise AppError("no_captions")
+
+    def spoken(video_id):
+        segments = [{"start": float(t * 5), "duration": 5.0, "text": f"Spoken {t}"} for t in range(12)]
+        return youtube.FetchedTranscript(segments, "en", True, True)
+
+    monkeypatch.setattr(get_settings(), "audio_fallback", True)
+    monkeypatch.setattr(youtube, "fetch_metadata", lambda _: {"title": "Silent", "channel": "Tester"})
+    monkeypatch.setattr(youtube, "fetch_transcript", no_captions_at_all)
+    monkeypatch.setattr(audio, "transcribe", spoken)
+    job = wait_for(
+        client, client.post("/api/notes", json={"url": "https://youtu.be/mmmmmmmmmmm"}).json()["job_id"]
+    )
+    assert job["status"] == "done", job
+    notes = client.get(f"/api/notes/{job['notes_id']}").json()
+    assert notes["is_auto_generated"] and notes["has_timestamps"]
+
+    # The same video again is served from those notes, without transcribing twice.
+    monkeypatch.setattr(audio, "transcribe", lambda v: pytest.fail("should be cached"))
+    again = client.post("/api/notes", json={"url": "https://youtu.be/mmmmmmmmmmm"}).json()["job_id"]
+    assert client.get(f"/api/jobs/{again}").json()["notes_id"] == job["notes_id"]
+    ask = client.post(f"/api/notes/{job['notes_id']}/ask", json={"question": "What was said?"})
+    assert ask.status_code == 200  # questions read the audio transcript

@@ -15,6 +15,7 @@ from .db import Batch, Job, Notes, Transcript, Video, init_db, session_scope
 from .errors import MESSAGES, AppError
 from .jobs import find_cached_notes
 from .llm import active_model, get_llm
+from .notes_edit import EditedNotes, apply_edit
 from .pipeline import qa
 from .queue import enqueue
 from .render import RendererUnavailable
@@ -260,10 +261,10 @@ def list_notes(
         }
 
 
-@app.get("/api/notes/{notes_id}")
-def get_notes(notes_id: str):
-    notes, meta = _load(notes_id)
+def _notes_response(notes: Notes, meta: dict) -> dict:
     content = {k: v for k, v in notes.content.items() if k != "transcript"}
+    content["edited"] = bool(content.get("edited"))
+    content["sections"] = [{**s, "ai": export.ai_of(s)} for s in content["sections"]]
     return {
         "id": notes.id,
         **meta,
@@ -271,6 +272,24 @@ def get_notes(notes_id: str):
         "model": notes.model,
         "usage": {"input_tokens": notes.input_tokens, "output_tokens": notes.output_tokens},
     }
+
+
+@app.get("/api/notes/{notes_id}")
+def get_notes(notes_id: str):
+    notes, meta = _load(notes_id)
+    return _notes_response(notes, meta)
+
+
+@app.put("/api/notes/{notes_id}")
+def edit_notes(notes_id: str, body: EditedNotes):
+    """Saves the user's edits to these notes. Timestamps and the source video stay as they were."""
+    with session_scope() as db:
+        row = db.get(Notes, notes_id)
+        if row is None:
+            raise HTTPException(404, "Notes not found.")
+        row.content = apply_edit(row.content, body)  # a new dict, so the change is saved
+    notes, meta = _load(notes_id)
+    return _notes_response(notes, meta)
 
 
 @app.delete("/api/notes/{notes_id}", status_code=204)

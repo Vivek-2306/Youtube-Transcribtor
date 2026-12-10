@@ -33,6 +33,9 @@ class SectionExtra(BaseModel):
     extra_points: list[str]
     simple_example: str
     practical_example: str
+    code_language: str
+    code_snippet: str | None
+    math_example: str | None
     diagram_mermaid: str | None
 
 
