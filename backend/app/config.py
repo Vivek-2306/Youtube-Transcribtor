@@ -21,8 +21,14 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
 
     max_video_seconds: int = 3 * 60 * 60
+    max_playlist_videos: int = 25
     rate_limit_per_hour: int = 20
     mermaid_js: str = ""
+
+    # Videos without captions: download the audio and transcribe it here (see audio.py).
+    audio_fallback: bool = False
+    whisper_model: str = "base"  # tiny, base, small, medium: bigger is slower and more accurate
+    audio_max_seconds: int = 60 * 60
 
     # Optional proxy for transcript requests, for hosts YouTube blocks.
     transcript_proxy: str = ""

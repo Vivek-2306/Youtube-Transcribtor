@@ -46,8 +46,12 @@ Command line only: `cd backend; .venv\Scripts\python -m app.cli <url> -o notes.m
 | GET | `/api/jobs/{id}` | Status, stage, error, `retryable`, `notes_id` |
 | POST | `/api/jobs/{id}/retry` | Run a failed job again (only for errors that can succeed on a retry) |
 | GET | `/api/notes?q=&limit=&offset=` | One page of notes, `{total, items}`; `q` matches title or channel |
-| GET / DELETE | `/api/notes/{id}` | Read or delete notes |
+| GET / PUT / DELETE | `/api/notes/{id}` | Read, save edits to, or delete notes |
 | GET | `/api/notes/{id}/export?format=md\|docx\|pdf` | Download |
+| POST | `/api/notes/{id}/ask` | `{question, history?}`, answers from the transcript: `{covered, from_video, ai_context, citations}` |
+| POST | `/api/playlists` | `{url}`, queues notes for each video, returns `batch_id` |
+| GET | `/api/batches/{id}` | Per-video status of a playlist run |
+| GET | `/api/batches/{id}/export?format=md` | All finished notes of a playlist as one Markdown file |
 | GET | `/api/health` | Model and whether a key is set |
 
 ## Differences from the technical design
@@ -56,8 +60,21 @@ Command line only: `cd backend; .venv\Scripts\python -m app.cli <url> -o notes.m
   Chromium used for PDFs, not mermaid-cli. Two fewer system installs.
 - SQLite and an in-process queue are the local default; PostgreSQL and Dramatiq run in Docker.
 - Topic outlining and note writing are one call per 10-minute chunk.
-- Added: pasted transcripts, non-English captions (notes are in English), recent notes,
+- Added: code and maths examples in the AI explanation, editing notes, optional audio transcription for videos without captions (`AUDIO_FALLBACK`), questions about a video, playlists (via `yt-dlp`, listing only, up to `MAX_PLAYLIST_VIDEOS`), pasted transcripts, non-English captions (notes are in English), recent notes,
   regenerate, delete, demo mode.
+
+## Videos without captions
+
+Off by default. Install the extra packages and turn it on, and a video with no usable captions is
+downloaded as audio and transcribed on your machine with faster-whisper (no extra API key):
+
+```powershell
+cd backend; .venv\Scripts\python -m pip install -r requirements-audio.txt
+# in .env: AUDIO_FALLBACK=true   (WHISPER_MODEL=base, AUDIO_MAX_SECONDS=3600)
+```
+
+The first run downloads the model. Speech recognition makes mistakes, so these notes carry the same
+warning as auto-generated captions. Music with no speech produces no transcript.
 
 ## Limits
 

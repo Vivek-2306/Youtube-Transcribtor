@@ -1,0 +1,3 @@
+-r requirements.txt
+faster-whisper>=1.1
+av<17  # faster-whisper 1.2 does not work with av 17 or newer

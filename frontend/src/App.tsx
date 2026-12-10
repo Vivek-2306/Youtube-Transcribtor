@@ -1,25 +1,18 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { api, type Job, type Notes, type NotesSummary } from './api'
 import NotesView from './NotesView'
-import { thumbUrl, watchUrl } from './util'
-
-const STAGES = [
-  ['queued', 'Waiting to start'],
-  ['transcript', 'Fetching transcript'],
-  ['writing', 'Writing notes'],
-  ['verifying', 'Checking notes against the video'],
-  ['enriching', 'Adding examples and summary'],
-  ['diagrams', 'Checking diagrams'],
-]
+import BatchView from './BatchView'
+import { STAGES, isPlaylistUrl, thumbUrl, watchUrl } from './util'
 
 const message = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong.')
-const readHash = () => window.location.hash.match(/^#\/(notes|job)\/([a-f0-9]+)$/)
+const readHash = () => window.location.hash.match(/^#\/(notes|job|batch)\/([a-f0-9]+)$/)
 
 export default function App() {
   const [url, setUrl] = useState('')
   const [transcript, setTranscript] = useState('')
   const [paste, setPaste] = useState(false)
   const [jobId, setJobId] = useState<string | null>(null)
+  const [batchId, setBatchId] = useState<string | null>(null)
   const [job, setJob] = useState<Job | null>(null)
   const [notes, setNotes] = useState<Notes | null>(null)
   const [history, setHistory] = useState<NotesSummary[]>([])
@@ -62,7 +55,7 @@ export default function App() {
   }
 
   // The list is loaded whenever it is on screen, and re-searched as you type after a short pause.
-  const showList = !notes && !jobId
+  const showList = !notes && !jobId && !batchId
   useEffect(() => {
     if (!showList) return
     const timer = window.setTimeout(() => refreshHistory(query.trim()), query ? 250 : 0)
@@ -86,6 +79,7 @@ export default function App() {
       setError('')
       setJob(null)
       setJobId(kind === 'job' ? id : null)
+      setBatchId(kind === 'batch' ? id : null)
       if (kind === 'notes') api.notes(id).then(setNotes).catch((e) => setError(message(e)))
       else setNotes(null)
     }
@@ -155,9 +149,23 @@ export default function App() {
     }
   }
 
+  async function startPlaylist(link: string) {
+    setError('')
+    setSubmitting(true)
+    try {
+      const { batch_id } = await api.createPlaylist(link)
+      window.location.hash = `#/batch/${batch_id}`
+    } catch (e) {
+      setError(message(e))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   function submit(event: FormEvent) {
     event.preventDefault()
-    start(url, paste ? transcript : undefined)
+    if (!paste && isPlaylistUrl(url)) startPlaylist(url)
+    else start(url, paste ? transcript : undefined)
   }
 
   async function remove(id: string) {
@@ -178,7 +186,7 @@ export default function App() {
             <span className="text-red-600">▶</span> YouTube Transcriptor
           </a>
         </h1>
-        <p className="text-slate-500">Paste a video link and get structured notes with examples and diagrams.</p>
+        <p className="text-slate-500">Paste a video or playlist link and get structured notes with examples and diagrams.</p>
       </header>
 
       {warning && <p className="card border-amber-400 text-sm dark:border-amber-600">{warning}</p>}
@@ -188,7 +196,7 @@ export default function App() {
           <input
             className="field"
             aria-label="YouTube link"
-            placeholder="https://www.youtube.com/watch?v=…"
+            placeholder="https://www.youtube.com/watch?v=… or a playlist link"
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             required
@@ -237,10 +245,13 @@ export default function App() {
         </ol>
       )}
 
+      {batchId && <BatchView key={batchId} id={batchId} />}
+
       {notes && (
         <NotesView
           key={notes.id}
           notes={notes}
+          onSaved={setNotes}
           onRegenerate={() => {
             const link = watchUrl(notes.youtube_id)
             setUrl(link)

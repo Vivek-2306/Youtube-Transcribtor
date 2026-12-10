@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { activeSection, clock, watchUrl } from './util'
+import { activeSection, clock, isPlaylistUrl, watchUrl } from './util'
 
 describe('util', () => {
   it('formats times', () => {
@@ -8,6 +8,14 @@ describe('util', () => {
   })
   it('builds timestamp links', () => {
     expect(watchUrl('abc', 9.7)).toBe('https://www.youtube.com/watch?v=abc&t=9s')
+  })
+  it('tells playlist pages from videos', () => {
+    expect(isPlaylistUrl('https://www.youtube.com/playlist?list=PLabc123')).toBe(true)
+    expect(isPlaylistUrl('youtube.com/playlist?list=PLabc123&si=x')).toBe(true)
+    expect(isPlaylistUrl('https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PLabc123')).toBe(false)
+    expect(isPlaylistUrl('https://www.youtube.com/playlist')).toBe(false)
+    expect(isPlaylistUrl('not a url at all')).toBe(false)
+    expect(isPlaylistUrl('')).toBe(false)
   })
   it('finds the section being played', () => {
     const starts = [0, 60, 150, 300]

@@ -22,3 +22,23 @@ export function activeSection(starts: number[], time: number): number {
 export function thumbUrl(videoId: string): string {
   return `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`
 }
+
+/** True for a playlist page link (youtube.com/playlist?list=…). A watch link that merely has a list stays a single video. */
+export function isPlaylistUrl(link: string): boolean {
+  try {
+    const url = new URL(link.includes('://') ? link.trim() : `https://${link.trim()}`)
+    return url.pathname === '/playlist' && url.searchParams.has('list')
+  } catch {
+    return false
+  }
+}
+
+export const STAGES = [
+  ['queued', 'Waiting to start'],
+  ['transcript', 'Fetching transcript'],
+  ['transcribing', 'Transcribing the audio (slow)'],
+  ['writing', 'Writing notes'],
+  ['verifying', 'Checking notes against the video'],
+  ['enriching', 'Adding examples and summary'],
+  ['diagrams', 'Checking diagrams'],
+] as const

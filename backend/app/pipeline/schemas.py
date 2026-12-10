@@ -33,6 +33,9 @@ class SectionExtra(BaseModel):
     extra_points: list[str]
     simple_example: str
     practical_example: str
+    code_language: str
+    code_snippet: str | None
+    math_example: str | None
     diagram_mermaid: str | None
 
 
@@ -42,3 +45,10 @@ class Enrichment(BaseModel):
 
 class DiagramFix(BaseModel):
     diagram_mermaid: str | None
+
+
+class Answer(BaseModel):
+    covered: bool
+    from_video: str
+    ai_context: str
+    citations: list[int]

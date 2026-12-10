@@ -7,6 +7,9 @@ export interface Section {
     extra_points: string[]
     simple_example: string
     practical_example: string
+    code_snippet: string | null
+    code_language: string
+    math_example: string | null
     diagram_mermaid: string | null
   }
 }
@@ -22,9 +25,12 @@ export interface Notes {
   summary: string
   sections: Section[]
   key_takeaways: string[]
+  edited: boolean
   model: string
   usage: { input_tokens: number; output_tokens: number }
 }
+
+export type NotesEdit = Pick<Notes, 'title' | 'summary' | 'sections' | 'key_takeaways'>
 
 export interface Job {
   status: 'queued' | 'running' | 'done' | 'failed'
@@ -48,6 +54,32 @@ export interface NotesPage {
   items: NotesSummary[]
 }
 
+export interface Answer {
+  covered: boolean
+  from_video: string
+  ai_context: string
+  citations: number[]
+}
+
+export interface BatchItem {
+  youtube_id: string
+  title: string
+  status: 'queued' | 'running' | 'done' | 'failed' | 'skipped'
+  stage: string
+  job_id: string | null
+  notes_id: string | null
+  error: string | null
+  retryable: boolean
+}
+
+export interface Batch {
+  id: string
+  title: string
+  truncated: boolean
+  items: BatchItem[]
+  finished: boolean
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init)
   if (!response.ok) {
@@ -68,6 +100,25 @@ export const api = {
     }),
   job: (id: string) => request<Job>(`/api/jobs/${id}`),
   notes: (id: string) => request<Notes>(`/api/notes/${id}`),
+  ask: (id: string, question: string, history: { question: string; answer: string }[]) =>
+    request<Answer>(`/api/notes/${id}/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question, history }),
+    }),
+  createPlaylist: (url: string) =>
+    request<{ batch_id: string }>('/api/playlists', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ url }),
+    }),
+  batch: (id: string) => request<Batch>(`/api/batches/${id}`),
+  edit: (id: string, body: NotesEdit) =>
+    request<Notes>(`/api/notes/${id}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }),
   retry: (id: string) => request<{ job_id: string }>(`/api/jobs/${id}/retry`, { method: 'POST' }),
   list: (q = '', offset = 0, limit = 20) =>
     request<NotesPage>(`/api/notes?${new URLSearchParams({ q, offset: String(offset), limit: String(limit) })}`),

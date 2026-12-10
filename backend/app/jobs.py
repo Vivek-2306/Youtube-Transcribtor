@@ -4,7 +4,7 @@ import logging
 
 from sqlalchemy import select
 
-from . import youtube
+from . import audio, youtube
 from .config import get_settings
 from .db import Job, Notes, Transcript, Video, session_scope
 from .errors import MESSAGES, AppError
@@ -27,12 +27,31 @@ def find_cached_notes(db, video_id: str, model: str) -> Notes | None:
         select(Notes)
         .where(
             Notes.video_id == video_id,
-            Notes.source == "youtube",
+            Notes.source.in_(["youtube", "audio"]),
             Notes.model == model,
             Notes.prompt_version == PROMPT_VERSION,
         )
         .order_by(Notes.created_at.desc())
     ).first()
+
+
+# Failures that audio transcription can work around. Missing, private or unavailable videos cannot.
+AUDIO_FALLBACK_CODES = {"no_captions", "transcript_failed", "youtube_blocked"}
+
+
+def _fetch_transcript(job_id: str, youtube_id: str) -> youtube.FetchedTranscript:
+    try:
+        return youtube.fetch_transcript(youtube_id)
+    except AppError as exc:
+        if exc.code not in AUDIO_FALLBACK_CODES or not get_settings().audio_fallback:
+            raise
+        _update(job_id, stage="transcribing")
+        try:
+            return audio.transcribe(youtube_id)
+        except AppError as audio_error:
+            log.warning("Audio fallback for %s failed: %s", youtube_id, audio_error.code)
+            # Too long is the more useful answer; otherwise keep the original reason.
+            raise audio_error if audio_error.code == "video_too_long" else exc from audio_error
 
 
 def run_job(job_id: str) -> None:
@@ -66,13 +85,13 @@ def _run(job_id: str) -> None:
             video.title, video.channel = metadata["title"], metadata["channel"]
 
     if transcript is None:
-        fetched = youtube.fetch_transcript(video.youtube_id)
+        fetched = _fetch_transcript(job_id, video.youtube_id)
         if not fetched.segments:
             raise AppError("empty_transcript")
         with session_scope() as db:
             transcript = Transcript(
                 video_id=video.id,
-                source="youtube",
+                source="audio" if fetched.from_audio else "youtube",
                 language=fetched.language,
                 is_auto_generated=fetched.is_auto_generated,
                 segments=fetched.segments,
@@ -101,6 +120,7 @@ def _run(job_id: str) -> None:
     with session_scope() as db:
         notes = Notes(
             video_id=video.id,
+            transcript_id=transcript.id,
             content={
                 **content,
                 "transcript": {

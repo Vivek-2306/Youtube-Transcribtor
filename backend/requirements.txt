@@ -12,3 +12,4 @@ python-docx>=1.1
 playwright>=1.49
 dramatiq[redis]>=1.17
 redis>=5.2
+yt-dlp>=2026.1

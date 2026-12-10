@@ -20,6 +20,7 @@ class FetchedTranscript:
     segments: list[dict]  # {"start": float, "duration": float, "text": str}
     language: str
     is_auto_generated: bool
+    from_audio: bool = False
 
 
 def extract_video_id(url: str) -> str:

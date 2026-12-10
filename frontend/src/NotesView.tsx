@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import type { Notes, Section } from './api'
+import ChatPanel from './ChatPanel'
 import Diagram from './Diagram'
+import NotesEditor from './NotesEditor'
 import { useYouTubePlayer } from './Player'
 import { activeSection, clock, watchUrl } from './util'
 
@@ -20,8 +22,44 @@ function Bullets({ items }: { items: string[] }) {
   )
 }
 
+function CodeBlock({ label, text, copyable }: { label: string; text: string; copyable?: boolean }) {
+  const [copied, setCopied] = useState(false)
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch {
+      // Clipboard access can be refused; the text stays selectable.
+    }
+  }
+  return (
+    <div className="mt-3">
+      <div className="flex items-center justify-between text-sm">
+        <strong>{label}</strong>
+        {copyable && (
+          <button className="btn py-0.5 text-xs" onClick={copy}>
+            {copied ? 'Copied' : 'Copy'}
+          </button>
+        )}
+      </div>
+      <pre className="mt-1 overflow-x-auto rounded-lg bg-slate-900 p-3 text-sm leading-relaxed text-slate-100">
+        <code>{text}</code>
+      </pre>
+    </div>
+  )
+}
+
 function AiBlock({ ai }: { ai: Section['ai'] }) {
-  if (!ai.extra_points.length && !ai.simple_example && !ai.practical_example && !ai.diagram_mermaid) return null
+  if (
+    !ai.extra_points.length &&
+    !ai.simple_example &&
+    !ai.practical_example &&
+    !ai.code_snippet &&
+    !ai.math_example &&
+    !ai.diagram_mermaid
+  )
+    return null
   return (
     <aside className="mt-4 rounded-r-lg border-l-4 border-violet-500 bg-violet-50 p-4 dark:bg-violet-950/40">
       <p className="text-xs font-semibold tracking-wide text-violet-700 uppercase dark:text-violet-300">
@@ -40,6 +78,10 @@ function AiBlock({ ai }: { ai: Section['ai'] }) {
           {ai.practical_example}
         </p>
       )}
+      {ai.code_snippet && (
+        <CodeBlock label={`Code example${ai.code_language ? ` (${ai.code_language})` : ''}`} text={ai.code_snippet} copyable />
+      )}
+      {ai.math_example && <CodeBlock label="Math example" text={ai.math_example} />}
       {ai.diagram_mermaid && <Diagram code={ai.diagram_mermaid} />}
     </aside>
   )
@@ -49,10 +91,12 @@ function Sidebar({
   notes,
   player,
   active,
+  editing,
 }: {
   notes: Notes
   player: ReturnType<typeof useYouTubePlayer>
   active: number
+  editing: boolean
 }) {
   const [open, setOpen] = useState(() => window.matchMedia('(min-width: 1024px)').matches)
 
@@ -76,7 +120,7 @@ function Sidebar({
           <p className="p-3 text-sm text-slate-500">The player could not load. Timestamps open YouTube instead.</p>
         )}
       </div>
-      <nav className="card" aria-label="Outline">
+      <nav className="card" aria-label="Outline" hidden={editing}>
         <button
           className="flex w-full cursor-pointer items-center justify-between text-left font-semibold"
           aria-expanded={open}
@@ -110,7 +154,16 @@ function Sidebar({
   )
 }
 
-export default function NotesView({ notes, onRegenerate }: { notes: Notes; onRegenerate: () => void }) {
+export default function NotesView({
+  notes,
+  onRegenerate,
+  onSaved,
+}: {
+  notes: Notes
+  onRegenerate: () => void
+  onSaved: (notes: Notes) => void
+}) {
+  const [editing, setEditing] = useState(false)
   const [showAi, setShowAi] = useState(true)
   const [downloading, setDownloading] = useState('')
   const [error, setError] = useState('')
@@ -122,6 +175,13 @@ export default function NotesView({ notes, onRegenerate }: { notes: Notes; onReg
         player.time,
       )
     : -1
+
+  // Plays in the page when the player is ready. On narrow screens the player is at the top, so scroll to it.
+  function playAt(seconds: number): boolean {
+    if (!player.seek(seconds)) return false
+    if (!window.matchMedia('(min-width: 1024px)').matches) window.scrollTo({ top: 0, behavior: 'smooth' })
+    return true
+  }
 
   async function download(format: string) {
     setDownloading(format)
@@ -144,10 +204,28 @@ export default function NotesView({ notes, onRegenerate }: { notes: Notes; onReg
 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
-      <Sidebar notes={notes} player={player} active={active} />
+      <Sidebar notes={notes} player={player} active={active} editing={editing} />
       <article className="space-y-4 lg:order-1">
+        {editing ? (
+          <NotesEditor
+            notes={notes}
+            onCancel={() => setEditing(false)}
+            onSaved={(saved) => {
+              setEditing(false)
+              onSaved(saved)
+            }}
+          />
+        ) : (
+          <>
         <header className="card">
-          <h2 className="text-2xl font-bold">{notes.title}</h2>
+          <h2 className="text-2xl font-bold">
+            {notes.title}
+            {notes.edited && (
+              <span className="ml-2 rounded-full border border-slate-300 px-2 py-0.5 align-middle text-xs font-medium text-slate-500 dark:border-slate-700">
+                Edited
+              </span>
+            )}
+          </h2>
           <p className="mt-1 text-sm text-slate-500">
             <a className="underline" href={watchUrl(notes.youtube_id)} target="_blank" rel="noreferrer">
               {notes.video_title || 'Watch on YouTube'}
@@ -164,7 +242,17 @@ export default function NotesView({ notes, onRegenerate }: { notes: Notes; onReg
                 {downloading === format ? 'Preparing…' : `⬇ ${label}`}
               </button>
             ))}
-            <button className="btn" onClick={onRegenerate}>
+            <button className="btn" onClick={() => setEditing(true)}>
+              ✎ Edit
+            </button>
+            <button
+              className="btn"
+              onClick={() => {
+                const warning =
+                  'These notes have your edits. Regenerating makes a separate new version; this edited one stays in Recent notes. Continue?'
+                if (!notes.edited || window.confirm(warning)) onRegenerate()
+              }}
+            >
               ↻ Regenerate
             </button>
             <label className="ml-auto flex items-center gap-2 text-sm">
@@ -198,12 +286,7 @@ export default function NotesView({ notes, onRegenerate }: { notes: Notes; onReg
                   target="_blank"
                   rel="noreferrer"
                   onClick={(e) => {
-                    // Plays in the page when the player is ready; otherwise the link opens YouTube.
-                    if (player.seek(section.start_sec)) {
-                      e.preventDefault()
-                      // On wide screens the player is pinned in view; on narrow ones it is at the top.
-                      if (!window.matchMedia('(min-width: 1024px)').matches) window.scrollTo({ top: 0, behavior: 'smooth' })
-                    }
+                    if (playAt(section.start_sec)) e.preventDefault()
                   }}
                 >
                   ▶ {clock(section.start_sec)}
@@ -220,10 +303,19 @@ export default function NotesView({ notes, onRegenerate }: { notes: Notes; onReg
           <Bullets items={notes.key_takeaways} />
         </section>
 
+        <ChatPanel
+          notesId={notes.id}
+          youtubeId={notes.youtube_id}
+          hasTimestamps={notes.has_timestamps}
+          onSeek={playAt}
+        />
+
         <p className="text-center text-xs text-slate-500">
           {notes.model} · {notes.usage.input_tokens.toLocaleString()} input /{' '}
           {notes.usage.output_tokens.toLocaleString()} output tokens
         </p>
+          </>
+        )}
       </article>
     </div>
   )
